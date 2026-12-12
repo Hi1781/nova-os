@@ -1,0 +1,262 @@
+#!/bin/bash
+# NOVA OS 0.1 · NOVA Shell（文本界面）
+# 真实运行在 Linux 内核之上的最小主系统外壳：首次启动引导 → 锁屏 → 主桌面 → 工作台
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+NOVA=/etc/nova
+CFG=$NOVA/config
+SEC=$NOVA/secret
+mkdir -p "$NOVA" 2>/dev/null
+
+B=$'\033[1m'; D=$'\033[2m'; R=$'\033[0m'
+C1=$'\033[38;5;75m'; C2=$'\033[38;5;44m'; C3=$'\033[38;5;180m'; CR=$'\033[38;5;203m'
+
+W() { printf '%s' "$*"; }
+line() { local n=${1:-66} ch=${2:-─}; printf '%s' "$C1"; for ((i=0;i<n;i++)); do printf '%s' "$ch"; done; printf '%s\n' "$R"; }
+cls() { printf '\033[2J\033[H'; }
+center() { local t="$1" n=${2:-66}; local p=$(( (n - ${#t}) / 2 )); [ $p -lt 0 ] && p=0
+  printf '%*s%s\n' $p '' "$t"; }
+pause_msg() { printf '\n%s%s%s' "$D" "${1:-按回车继续}" "$R"; read -r _; }
+
+cfg_get() { [ -f "$CFG" ] && grep -m1 "^$1=" "$CFG" 2>/dev/null | cut -d= -f2-; }
+cfg_set() { local k="$1" v="$2"; touch "$CFG"
+  if grep -q "^$k=" "$CFG" 2>/dev/null; then sed -i "s|^$k=.*|$k=$v|" "$CFG"; else printf '%s=%s\n' "$k" "$v" >> "$CFG"; fi; }
+
+hash_pw() { printf '%s%s' "$1" "$2" | sha256sum | cut -d' ' -f1; }
+
+hostname_now() { cat /etc/hostname 2>/dev/null || echo nova-pc; }
+meminfo() { awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{if(t>0)printf "%.1f / %.1f GB",(t-a)/1048576,t/1048576}' /proc/meminfo; }
+cpus() { nproc 2>/dev/null || echo 1; }
+uptime_s() { cut -d' ' -f1 /proc/uptime | cut -d. -f1; }
+
+kvm_state() { [ -e /dev/kvm ] && echo "可用" || echo "不可用（需 VT-d / 直通）"; }
+layer_state() {
+  local n="$1" d="/var/lib/nova/layers/$1"
+  if [ -f "$d/ready" ]; then echo "已导入"; else echo "未导入"; fi
+}
+
+# ───────────────────────── 首次启动引导
+guide() {
+  local step=1 lang="简体中文" host="nova-pc" tz="Asia/Shanghai" pw=""
+  while :; do
+    cls
+    printf '%s' "$C1"; line 68 '═'
+    printf '  NOVA OS 0.1  ·  首次启动引导   %s(第 %s / 5 步)%s\n' "$D" "$step" "$R"
+    printf '%s' "$C1"; line 68 '═'; printf '%s\n' "$R"
+    case $step in
+      1) printf '\n  %s语言与区域%s\n\n' "$B" "$R"
+         printf '   [1] 简体中文        %s← 当前%s\n' "$C2" "$R"
+         printf '   [2] English\n\n'
+         printf '   时区：%s\n' "$tz"
+         printf '\n  %s选择 1-2，回车沿用默认%s\n  > ' "$D" "$R"; read -r a
+         case "$a" in 2) lang="English";; 1) lang="简体中文";; esac ;;
+      2) printf '\n  %s电脑名称%s\n\n   当前：%s\n\n  %s直接回车沿用，或输入新名称%s\n  > ' "$B" "$R" "$host" "$D" "$R"; read -r a
+         [ -n "$a" ] && host="$a" ;;
+      3) printf '\n  %s时区%s\n\n   当前：%s\n   [1] Asia/Shanghai  [2] Asia/Tokyo  [3] Europe/London  [4] UTC\n\n  > ' "$B" "$R" "$tz"; read -r a
+         case "$a" in 2) tz="Asia/Tokyo";; 3) tz="Europe/London";; 4) tz="UTC";; *) tz="Asia/Shanghai";; esac ;;
+      4) printf '\n  %s账户密码%s\n\n   用户：nova（管理员）\n   密码至少 4 位，输入时不回显。\n\n   密码：' "$B" "$R"
+         read -rs pw; printf '\n   再输一次：'; read -rs pw2; printf '\n'
+         if [ ${#pw} -lt 4 ]; then printf '\n   %s密码太短，重来%s\n' "$CR" "$R"; pause_msg; continue; fi
+         if [ "$pw" != "$pw2" ]; then printf '\n   %s两次不一致，重来%s\n' "$CR" "$R"; pause_msg; continue; fi ;;
+      5) printf '\n  %s完成%s\n\n   语言      %s\n   电脑名称  %s\n   时区      %s\n   账户      nova\n\n' "$B" "$R" "$lang" "$host" "$tz"
+         printf '   %s配置会真实写入本机，重启后依然生效。%s\n' "$D" "$R"
+         printf '\n   回车开始使用 NOVA。'; read -r _
+         cfg_set lang "$lang"; cfg_set host "$host"; cfg_set tz "$tz"
+         local salt; salt=$(date +%s%N | sha256sum | cut -c1-16)
+         cfg_set salt "$salt"; cfg_set pw "$(hash_pw "$salt" "$pw")"
+         cfg_set configured 1
+         echo "$host" > /etc/hostname; hostname "$host" 2>/dev/null
+         ln -sf "/usr/share/zoneinfo/$tz" /etc/localtime 2>/dev/null
+         echo "nova:$pw" | chpasswd 2>/dev/null
+         return 0 ;;
+    esac
+    step=$((step+1))
+  done
+}
+
+# ───────────────────────── 锁屏
+lockscreen() {
+  while :; do
+    cls
+    local t; t=$(date '+%H:%M'); local d; d=$(date '+%Y年%m月%d日 %A')
+    printf '\n\n\n'
+    printf '%s' "$C1"; center "╭──────────────────────────────╮" 68; printf '%s' "$R"
+    center " " 68; center "${t}" 68; center " " 68; center "$d" 68; center " " 68
+    center "$(hostname_now) · nova" 68
+    center " " 68; center "输入密码解锁（回车或 Ctrl-D 也可以）" 68
+    printf '%*s' 0 ''
+    printf '%s' "$C1"; center "╰──────────────────────────────╯" 68; printf '%s\n\n' "$R"
+    printf '%*s%s> %s' 26 '' "$C1" "$R"
+    read -rs in || return 0
+    local salt saved; salt=$(cfg_get salt); saved=$(cfg_get pw)
+    if [ -z "$saved" ] || [ "$(hash_pw "$salt" "$in")" = "$saved" ]; then return 0; fi
+    printf '\n%*s%s密码不正确%s\n' 22 '' "$CR" "$R"; sleep 1
+  done
+}
+
+# ───────────────────────── 工作台
+workbench() {
+  while :; do
+    cls
+    printf '%s' "$C1"; line 68 '═'; printf '%s' "$R"
+    printf '  %s工作台%s   %s主系统常驻 · 四套整机层统一调度%s\n' "$B" "$R" "$D" "$R"
+    printf '%s' "$C1"; line 68 '═'; printf '%s\n' "$R"
+    printf '\n  %-4s %-18s %-10s %s\n' "" "系统" "状态" "说明"
+    printf '  %s\n' "──────────────────────────────────────────────────────────"
+    printf '  %-4s %-18s %-10s %s\n' "[0]" "NOVA 主系统" "运行中" "轻量层 · 当前所在系统（常驻）"
+    printf '  %-4s %-18s %-10s %s\n' "[1]" "Windows 11" "$(layer_state windows)" "整机层 · 需 KVM + VFIO 显卡直通"
+    printf '  %-4s %-18s %-10s %s\n' "[2]" "macOS 15" "$(layer_state macos)" "整机层 · OpenCore，仅 x86_64"
+    printf '  %-4s %-18s %-10s %s\n' "[3]" "Ubuntu 24.04" "容器" "共享内核 · 与主系统同源"
+    printf '  %-4s %-18s %-10s %s\n' "[4]" "Android 15" "$(layer_state android)" "容器 · ART 运行时"
+    printf '\n  KVM：%s     CPU：%s 核     内存：%s\n' "$(kvm_state)" "$(cpus)" "$(meminfo)"
+    printf '\n  %s整机层镜像不随系统分发，需自行导入到 /var/lib/nova/layers/%s\n' "$D" "$R"
+    printf '\n  %s[i] 安装包支持  [b] 返回主桌面  [Enter] 返回%s\n  > ' "$D" "$R"; read -r a
+    case "$a" in
+      i|I) formats ;;
+      b|B|"") return ;;
+      *) printf '\n  %s该整机层尚未导入镜像，无法启动。%s\n' "$C3" "$R"; sleep 1 ;;
+    esac
+  done
+}
+
+formats() {
+  cls
+  printf '%s              安装包直跑能力（轻量层）%s\n\n' "$B" "$R"
+  printf '  %-14s %-8s %s\n' "格式" "层级" "说明"
+  printf '  %s\n' "──────────────────────────────────────────────────────────────"
+  printf '  %-14s %-8s %s\n' "exe / msi" "翻译层" "计划：Wine 12（镜像内未预装）"
+  printf '  %-14s %-8s %s\n' "msix" "容器" "计划：AppX 解包"
+  printf '  %-14s %-8s %s\n' "apk / aab" "容器" "计划：ART + AOSP"
+  printf '  %-14s %-8s %s\n' "dmg / pkg" "整机层" "需 macOS 整机层"
+  printf '  %-14s %-8s %s\n' "deb / rpm" "原生" "当前镜像已支持 dpkg（原生直通）"
+  printf '  %-14s %-8s %s\n' "pkg.tar.zst" "原生" "计划：pacman 语义解包"
+  printf '  %-14s %-8s %s\n' "AppImage" "原生" "计划：FUSE 直接挂载"
+  printf '  %-14s %-8s %s\n' "snap / flatpak" "容器" "计划：运行时挂载"
+  printf '\n  %s0.1 只交付内核、引导、主系统外壳与 deb 原生直通，其余层按路线图逐个接入。%s\n' "$D" "$R"
+  pause_msg
+}
+
+# ───────────────────────── 设置
+settings() {
+  while :; do
+    cls
+    printf '%s              设置%s\n\n' "$B" "$R"
+    printf '   [1] 电脑名称        %s\n' "$(hostname_now)"
+    printf '   [2] 时区            %s\n' "$(cfg_get tz)"
+    printf '   [3] 修改密码\n'
+    printf '   [4] 网络            %s\n' "$(ip -4 -o addr show 2>/dev/null | awk '{print $2" "$4}' | head -1)"
+    printf '   [5] 存储            %s\n' "$(df -h / 2>/dev/null | awk 'NR==2{print $3" / "$2" 已用"}')"
+    printf '   [6] 整机层          KVM %s\n' "$(kvm_state)"
+    printf '   [7] 关于\n'
+    printf '   [b] 返回\n\n  > '; read -r a
+    case "$a" in
+      1) printf '  新名称：'; read -r v; [ -n "$v" ] && { echo "$v" > /etc/hostname; hostname "$v" 2>/dev/null; cfg_set host "$v"; } ;;
+      2) printf '  时区（如 Asia/Shanghai）：'; read -r v
+         [ -n "$v" ] && [ -e "/usr/share/zoneinfo/$v" ] && { ln -sf "/usr/share/zoneinfo/$v" /etc/localtime; cfg_set tz "$v"; } ;;
+      3) printf '  新密码：'; read -rs p1; printf '\n  再输一次：'; read -rs p2; printf '\n'
+         if [ ${#p1} -ge 4 ] && [ "$p1" = "$p2" ]; then
+           local s; s=$(date +%s%N | sha256sum | cut -c1-16); cfg_set salt "$s"; cfg_set pw "$(hash_pw "$s" "$p1")"
+           echo "nova:$p1" | chpasswd 2>/dev/null; printf '  已更新\n'
+         else printf '  %s两次不一致或过短%s\n' "$CR" "$R"; fi; sleep 1 ;;
+      4) ip -4 addr show 2>/dev/null | sed 's/^/  /' ; pause_msg ;;
+      5) df -h 2>/dev/null | sed 's/^/  /'; pause_msg ;;
+      6) printf '\n  KVM 设备：%s\n  整机层目录：/var/lib/nova/layers\n' "$(kvm_state)"; ls -1 /var/lib/nova/layers 2>/dev/null | sed 's/^/    /'; pause_msg ;;
+      7) about ;;
+      b|B) return ;;
+    esac
+  done
+}
+
+about() {
+  cls
+  printf '%s              NOVA OS 0.1%s\n\n' "$B" "$R"
+  printf '   版本       0.1 “初光”（preview）\n'
+  printf '   内核       Linux 5.15.0-208-generic（路线 B：复用 Linux 内核）\n'
+  printf '   架构       x86_64 · UEFI + BIOS 双启\n'
+  printf '   用户态     Ubuntu 22.04 base + NOVA Shell\n'
+  printf '   主系统     nova-shell 文本界面（首次引导 / 锁屏 / 桌面 / 工作台）\n'
+  printf '   未实现     GUI、Wine 翻译层、四套整机自动化部署\n'
+  printf '\n   %s这是真实可启动的系统镜像，不是网页演示。%s\n' "$D" "$R"
+  pause_msg
+}
+
+# ───────────────────────── 文件库
+files() {
+  local p="${1:-/home/nova}"
+  cd "$p" 2>/dev/null || cd /
+  while :; do
+    cls
+    printf '%s文件库%s  %s\n\n' "$B" "$R" "$(pwd)"
+    local i=1; local -a names=()
+    printf '   %-3s %-30s %s\n' "" "名称" "大小"
+    printf '   %s\n' "──────────────────────────────────────────────────"
+    for f in */ ../; do [ -e "$f" ] || continue; names+=("$f")
+      printf '   %-3s %-30s %s\n' "[$i]" "$f" "-"; i=$((i+1)); done
+    for f in *; do [ -f "$f" ] || continue; names+=("$f")
+      printf '   %-3s %-30s %s\n' "[$i]" "$f" "$(du -h "$f" 2>/dev/null | cut -f1)"; i=$((i+1)); done
+    printf '\n   %s[u] 上级  [r] 根目录  [c] 查看文件  [q] 返回%s\n  > ' "$D" "$R"; read -r a
+    case "$a" in
+      q|Q) return ;;
+      u|U) cd .. ;;
+      r|R) cd / ;;
+      c|C) printf '  文件名：'; read -r f; [ -f "$f" ] && { cls; head -c 4000 "$f"; pause_msg; } ;;
+      *) local idx=$a
+         if [[ "$idx" =~ ^[0-9]+$ ]] && [ "$idx" -le ${#names[@]} ]; then
+           local t="${names[$((idx-1))]}"
+           if [ -d "$t" ]; then cd "$t"; else cls; head -c 4000 "$t" 2>/dev/null; pause_msg; fi
+         fi ;;
+    esac
+  done
+}
+
+# ───────────────────────── 装机工具
+installer() {
+  cls
+  printf '%s              装机工具 · 整盘重装%s\n\n' "$B" "$R"
+  printf '   把整台电脑整盘重装成另一个系统。优先 Windows，其次 Linux。\n'
+  printf '   目标系统会覆盖包括 NOVA 在内的所有分区。\n\n'
+  printf '   当前磁盘：\n'
+  cat /proc/partitions | sed 's/^/     /'
+  printf '\n   可用镜像：/opt/nova/（NOVA 自身的 ISO 与 RAW 镜像可拷到 U 盘）\n'
+  printf '   %s0.1 只提供说明与磁盘检测，真正的重装流程在 0.2 接入。%s\n' "$D" "$R"
+  pause_msg
+}
+
+# ───────────────────────── 主桌面
+desktop() {
+  while :; do
+    cls
+    local t; t=$(date '+%H:%M')
+    printf '%s' "$C1"; line 68 '═'; printf '%s' "$R"
+    printf '  %s%s%s   %s%s · nova%s          %s%s%s\n' "$B" "$(hostname_now)" "$R" "$D" "NOVA OS 0.1" "$R" "$C1" "$t" "$R"
+    printf '%s' "$C1"; line 68 '═'; printf '%s\n' "$R"
+    printf '\n   CPU %s 核   内存 %s   运行 %s 分钟   整机层 KVM %s\n\n' \
+      "$(cpus)" "$(meminfo)" "$(( $(uptime_s) / 60 ))" "$(kvm_state)"
+    printf '   %s┌────────────── 主桌面 ──────────────┐%s\n' "$D" "$R"
+    printf '     %s[1]%s 工作台      %s四套系统统一管理%s\n' "$C2" "$R" "$D" "$R"
+    printf '     %s[2]%s 设置        %s电脑与整机层设置%s\n' "$C2" "$R" "$D" "$R"
+    printf '     %s[3]%s 终端        %s真正的 bash%s\n' "$C2" "$R" "$D" "$R"
+    printf '     %s[4]%s 文件库      %s浏览磁盘%s\n' "$C2" "$R" "$D" "$R"
+    printf '     %s[5]%s 装机工具    %s整盘重装%s\n' "$C2" "$R" "$D" "$R"
+    printf '     %s[6]%s 关于\n' "$C2" "$R"
+    printf '     %s[7]%s 锁定    %s[8]%s 重启    %s[9]%s 关机\n' "$C2" "$R" "$C2" "$R" "$C2" "$R"
+    printf '   %s└────────────────────────────────────┘%s\n' "$D" "$R"
+    printf '\n  > '; read -r a
+    case "$a" in
+      1) workbench ;;
+      2) settings ;;
+      3) cls; printf '%s进入终端，输入 exit 回到桌面%s\n\n' "$D" "$R"; bash --noprofile --norc || true ;;
+      4) files ;;
+      5) installer ;;
+      6) about ;;
+      7) lockscreen ;;
+      8) sync; systemctl reboot 2>/dev/null || /sbin/reboot -f ;;
+      9) sync; systemctl poweroff 2>/dev/null || /sbin/poweroff -f ;;
+    esac
+  done
+}
+
+# ───────────────────────── 入口
+cls
+if [ "$(cfg_get configured)" != "1" ]; then guide; fi
+lockscreen
+desktop
