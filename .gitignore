@@ -1,0 +1,12 @@
+# 构建产物（不进仓库）
+work/
+*.iso
+*.img
+*.squashfs
+*.ext4
+*.deb
+
+# 临时
+*.log
+*.tmp
+.DS_Store
