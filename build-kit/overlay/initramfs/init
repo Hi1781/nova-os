@@ -1,0 +1,74 @@
+#!/bin/busybox sh
+# NOVA OS initramfs init —— 支持 ISO/U盘(iso9660) 与 硬盘(ext4/vfat) 两种载体
+/bin/busybox --install -s /bin 2>/dev/null
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+mount -t proc     proc   /proc   2>/dev/null
+mount -t sysfs    sysfs  /sys    2>/dev/null
+mount -t devtmpfs devtmpfs /dev  2>/dev/null || mdev -s
+[ -c /dev/console ] || mknod /dev/console c 5 1
+
+echo
+echo "  NOVA OS 0.1  ·  initramfs"
+echo "  --------------------------------------------"
+
+for m in loop squashfs overlay ext4 jbd2 mbcache isofs sr_mod cdrom \
+         ahci libahci ata_piix ata_generic virtio virtio_ring virtio_pci \
+         virtio_blk virtio_scsi scsi_mod sd_mod vfat nls_cp437 nls_iso8859-1 \
+         usbcore xhci_hcd ehci-pci ohci-pci uhci-hcd usb-storage uas crc32c ; do
+  modprobe "$m" 2>/dev/null
+done
+sleep 1
+
+# ── 1) 已安装到硬盘：根分区 LABEL=NOVA-ROOT（可写）
+for d in /dev/sda1 /dev/sda2 /dev/sda3 /dev/sda4 /dev/vda1 /dev/vda2 /dev/vda3 \
+         /dev/nvme0n1p1 /dev/nvme0n1p2 /dev/nvme0n1p3 /dev/mmcblk0p1 /dev/mmcblk0p2 ; do
+  [ -b "$d" ] || continue
+  blkid "$d" 2>/dev/null | grep -q 'NOVA-ROOT' || continue
+  mkdir -p /newroot
+  if mount -t ext4 -o rw "$d" /newroot ; then
+    echo "  root: $d (installed, rw)"
+    mount --move /proc /newroot/proc 2>/dev/null
+    mount --move /sys  /newroot/sys  2>/dev/null
+    mount --move /dev  /newroot/dev  2>/dev/null
+    exec /usr/sbin/switch_root /newroot /sbin/init
+  fi
+done
+
+# ── 2) 只读根：在 ISO 或硬盘分区上找 /nova/rootfs.squashfs
+MEDIA=""
+try_media() {
+  mount -t "$2" -o ro "$1" /mnt 2>/dev/null || return 1
+  if [ -f /mnt/nova/rootfs.squashfs ]; then MEDIA="$1"; return 0; fi
+  umount /mnt 2>/dev/null; return 1
+}
+
+for d in /dev/sr0 /dev/sda1 /dev/sda2 /dev/sda3 /dev/sdb1 /dev/sdc1 \
+         /dev/vda1 /dev/vda2 /dev/vdb1 /dev/nvme0n1p1 /dev/nvme0n1p2 ; do
+  [ -b "$d" ] || continue
+  try_media "$d" iso9660 && break
+  try_media "$d" ext4    && break
+  try_media "$d" vfat    && break
+done
+
+if [ -z "$MEDIA" ]; then
+  echo "  !! 找不到 NOVA 根文件系统（/nova/rootfs.squashfs）"
+  echo "  块设备："; ls /dev | grep -E '^(sd|vd|sr|nvme)' | head -20
+  echo "  10 秒后进入救援 shell"; sleep 10; exec /bin/sh
+fi
+
+echo "  media: $MEDIA (read-only root)"
+mount -t squashfs -o ro,loop "/mnt/nova/rootfs.squashfs" /ro || { echo "!! squashfs 挂载失败"; exec /bin/sh; }
+mount -t tmpfs -o mode=0755 tmpfs /rw
+mkdir -p /rw/upper /rw/work
+mount -t overlay overlay -o lowerdir=/ro,upperdir=/rw/upper,workdir=/rw/work /newroot \
+  || { echo "!! overlay 失败"; exec /bin/sh; }
+
+mkdir -p /newroot/mnt/media /newroot/run /newroot/proc /newroot/sys /newroot/dev
+mount --move /proc /newroot/proc 2>/dev/null
+mount --move /sys  /newroot/sys  2>/dev/null
+mount --move /dev  /newroot/dev  2>/dev/null
+mount --move /mnt  /newroot/mnt/media 2>/dev/null
+
+echo "  switching to NOVA rootfs"
+exec /usr/sbin/switch_root /newroot /sbin/init
