@@ -1,0 +1,55 @@
+# NOVA OS · 授权
+
+Copyright (C) 2026 Hi1781 (烟雨吟风) and NOVA OS contributors
+
+NOVA OS 是以 **GNU Affero 通用公共许可证第三版（AGPL-3.0）** 发布的自由软件。
+本文件是授权声明；许可证完整正文（约 661 行）请以官方发布为准：
+
+- 英文原版：https://www.gnu.org/licenses/agpl-3.0.txt
+- 官方说明页：https://www.gnu.org/licenses/agpl-3.0.html
+- 非正式中文译文：https://www.gnu.org/licenses/agpl-3.0.zh-cn.html
+
+## 标准授权声明（应随每份副本保留）
+
+```
+NOVA OS
+Copyright (C) 2026 Hi1781 (烟雨吟风) and NOVA OS contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+```
+
+## 这对你意味着什么
+
+- **可以用**：商用、修改、分发、嵌入自己的产品都没问题。
+- **必须开源**：分发修改版（包括把 NOVA OS 做成在线服务供人使用）时，必须以 AGPL-3.0 公开全部对应源代码。
+- **必须保留声明**：不得移除版权与授权声明，修改过的文件需标注改动。
+- **不提供担保**：作者不为数据丢失、硬件损坏、无法启动等后果负责。这是 0.1 预览版，请勿用于生产环境。
+
+## 为什么选 AGPL 而不是 GPL/MIT
+
+NOVA OS 的目标是“桌面系统的选择权在用户手里”，而不是再造一个能被闭源厂商打包进去的壳。
+AGPL 补上了 SaaS 漏洞：就算有人把整套系统搬到云上卖，也得把改动开源。
+
+## 把完整正文补进本仓库
+
+如果你希望仓库自带全文（推荐），二选一：
+
+1. GitHub 网页：仓库首页 → `Add file` → `Create new file` → 文件名填 `LICENSE` → 右侧 `Choose a license template` → 选 `GNU Affero General Public License v3.0` → 提交。
+2. 命令行：
+
+   ```bash
+   curl -O https://www.gnu.org/licenses/agpl-3.0.txt
+   mv agpl-3.0.txt LICENSE
+   git add LICENSE && git commit -m "docs: add AGPL-3.0 full text" && git push
+   ```
